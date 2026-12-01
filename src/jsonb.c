@@ -20,6 +20,32 @@
 #endif
 
 /*
+ * PG19 changed pushJsonbValue() to take a JsonbInState and to return void,
+ * with the completed value left in pstate->result.  Wrap both APIs so the
+ * caller doesn't need to care.
+ */
+#if PG_VERSION_NUM >= 190000
+typedef JsonbInState pllua_jsonb_state;
+
+static inline JsonbValue *
+pllua_push_jsonb_value(pllua_jsonb_state *pstate, JsonbIteratorToken tok,
+					   JsonbValue *val)
+{
+	pushJsonbValue(pstate, tok, val);
+	return pstate->result;
+}
+#else
+typedef JsonbParseState *pllua_jsonb_state;
+
+static inline JsonbValue *
+pllua_push_jsonb_value(pllua_jsonb_state *pstate, JsonbIteratorToken tok,
+					   JsonbValue *val)
+{
+	return pushJsonbValue(pstate, tok, val);
+}
+#endif
+
+/*
  * called with the container value on top of the stack
  *
  * Must push keytable, prevkey, index(=1)
@@ -316,7 +342,7 @@ pllua_jsonb_tosql(lua_State *L)
 	int funcidx = 0;
 	int array_thresh = 1000;
 	int array_frac = 1000;
-	JsonbParseState *pstate = NULL;
+	pllua_jsonb_state pstate = {0};
 	JsonbValue nullval;
 	JsonbValue curval;
 	MemoryContext tmpcxt;
@@ -371,6 +397,9 @@ pllua_jsonb_tosql(lua_State *L)
 
 	tmpcxt = pllua_newmemcontext(L, "pllua jsonb temp context",
 								 ALLOCSET_START_SMALL_SIZES);
+#if PG_VERSION_NUM >= 190000
+	pstate.outcontext = tmpcxt;
+#endif
 
 	if (lua_rawequal(L, 1, nullvalue))
 	{
@@ -412,7 +441,7 @@ pllua_jsonb_tosql(lua_State *L)
 		PLLUA_TRY();
 		{
 			MemoryContext oldcontext = MemoryContextSwitchTo(tmpcxt);
-			pushJsonbValue(&pstate, tok, NULL);
+			pllua_push_jsonb_value(&pstate, tok, NULL);
 			MemoryContextSwitchTo(oldcontext);
 		}
 		PLLUA_CATCH_RETHROW();
@@ -453,7 +482,7 @@ pllua_jsonb_tosql(lua_State *L)
 				PLLUA_TRY();
 				{
 					MemoryContext oldcontext = MemoryContextSwitchTo(tmpcxt);
-					result = pushJsonbValue(&pstate, tok, NULL);
+					result = pllua_push_jsonb_value(&pstate, tok, NULL);
 					MemoryContextSwitchTo(oldcontext);
 				}
 				PLLUA_CATCH_RETHROW();
@@ -478,7 +507,7 @@ pllua_jsonb_tosql(lua_State *L)
 						int prevkey = lua_tointeger(L, -4);
 						while (++prevkey != key)
 						{
-							pushJsonbValue(&pstate, WJB_ELEM, &nullval);
+							pllua_push_jsonb_value(&pstate, WJB_ELEM, &nullval);
 						}
 						lua_pushinteger(L, key);
 						lua_replace(L, -5);
@@ -493,7 +522,7 @@ pllua_jsonb_tosql(lua_State *L)
 						curval.val.string.len = len;
 						memcpy(curval.val.string.val, ptr, len);
 						pg_verifymbstr(curval.val.string.val, len, false);
-						pushJsonbValue(&pstate, WJB_KEY, &curval);
+						pllua_push_jsonb_value(&pstate, WJB_KEY, &curval);
 						tok = WJB_VALUE;
 					}
 
@@ -530,7 +559,7 @@ pllua_jsonb_tosql(lua_State *L)
 				PLLUA_TRY();
 				{
 					MemoryContext oldcontext = MemoryContextSwitchTo(tmpcxt);
-					pushJsonbValue(&pstate, tok, pval);
+					pllua_push_jsonb_value(&pstate, tok, pval);
 					MemoryContextSwitchTo(oldcontext);
 				}
 				PLLUA_CATCH_RETHROW();

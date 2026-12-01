@@ -35,6 +35,22 @@
 #endif
 
 /*
+ * In PG19, array_iter_setup() takes the element type's length/byval/align,
+ * and array_iter_next() takes only the element index.
+ */
+#if PG_VERSION_NUM >= 190000
+#define PLLUA_ARRAY_ITER_SETUP(it, arr, len, byval, align) \
+	array_iter_setup((it), (arr), (len), (byval), (align))
+#define PLLUA_ARRAY_ITER_NEXT(it, isnull, i, len, byval, align) \
+	array_iter_next((it), (isnull), (i))
+#else
+#define PLLUA_ARRAY_ITER_SETUP(it, arr, len, byval, align) \
+	array_iter_setup((it), (arr))
+#define PLLUA_ARRAY_ITER_NEXT(it, isnull, i, len, byval, align) \
+	array_iter_next((it), (isnull), (i), (len), (byval), (align))
+#endif
+
+/*
  * Basic plan of attack:
  *
  * A Datum object has this directly in its body:
@@ -150,8 +166,9 @@ static Datum pllua_detoast_light(lua_State *L, Datum d)
 {
 	volatile Datum nd;
 
-	if (!VARATT_IS_EXTENDED(d)
-		|| (VARATT_IS_SHORT(d) && !VARATT_IS_EXTERNAL(d)))
+	if (!VARATT_IS_EXTENDED(DatumGetPointer(d))
+		|| (VARATT_IS_SHORT(DatumGetPointer(d))
+			&& !VARATT_IS_EXTERNAL(DatumGetPointer(d))))
 		return d;
 
 	PLLUA_TRY();
@@ -226,7 +243,7 @@ pllua_get_tuple_type(lua_State *L, Datum value, Oid *typeid, int32 *typmod)
 	if (typmod)
 		*typmod = -1;
 
-	if (VARATT_IS_EXTENDED(value))
+	if (VARATT_IS_EXTENDED(DatumGetPointer(value)))
 	{
 		PLLUA_TRY();
 		{
@@ -276,7 +293,8 @@ int pllua_value_from_datum(lua_State *L,
 		case BYTEAOID:
 			{
 				Datum v = pllua_detoast_light(L, value);
-				lua_pushlstring(L, VARDATA_ANY(v), VARSIZE_ANY_EXHDR(v));
+				lua_pushlstring(L, VARDATA_ANY(DatumGetPointer(v)),
+								VARSIZE_ANY_EXHDR(DatumGetPointer(v)));
 			}
 			return LUA_TSTRING;
 
@@ -330,7 +348,8 @@ int pllua_value_from_datum(lua_State *L,
 			lua_pushcfunction(L, pllua_spi_newcursor);
 			{
 				Datum v = pllua_detoast_light(L, value);
-				lua_pushlstring(L, VARDATA_ANY(v), VARSIZE_ANY_EXHDR(v));
+				lua_pushlstring(L, VARDATA_ANY(DatumGetPointer(v)),
+								VARSIZE_ANY_EXHDR(DatumGetPointer(v)));
 			}
 			lua_call(L, 1, 1);
 			return LUA_TUSERDATA;
@@ -2294,7 +2313,8 @@ pllua_datum_array_map(lua_State *L)
 	 * to the right depth.
 	 */
 
-	array_iter_setup(&iter, (AnyArrayType *) arr);
+	PLLUA_ARRAY_ITER_SETUP(&iter, (AnyArrayType *) arr,
+						   et->typlen, et->typbyval, et->typalign);
 
 	for (nstack = 0, index = 0; index < nelems; ++index)
 	{
@@ -2310,8 +2330,8 @@ pllua_datum_array_map(lua_State *L)
 			++nstack;
 		}
 
-		val = array_iter_next(&iter, &isnull, index,
-							  et->typlen, et->typbyval, et->typalign);
+		val = PLLUA_ARRAY_ITER_NEXT(&iter, &isnull, index,
+									et->typlen, et->typbyval, et->typalign);
 
 		pllua_datum_single(L, val, isnull, lua_upvalueindex(2), et);
 
@@ -3582,7 +3602,10 @@ static void pllua_typeinfo_raw_coerce_array(lua_State *L, Datum *val, bool *valn
 		if (OidIsValid(fnoid2) && (!fn2 || !OidIsValid(fn->fn_oid)))
 			fn2 = pllua_pgfunc_init(L, nf2, fnoid2, -1, NULL, InvalidOid);
 
-		array_iter_setup(&iter, arr);
+		PLLUA_ARRAY_ITER_SETUP(&iter, arr,
+							   st->elemtyplen,
+							   st->elemtypbyval,
+							   st->elemtypalign);
 
 		if (elempath == COERCION_PATH_FUNC)
 			InitFunctionCallInfoData(*fcinfo, fn, 3, InvalidOid, NULL, NULL);
@@ -3591,12 +3614,12 @@ static void pllua_typeinfo_raw_coerce_array(lua_State *L, Datum *val, bool *valn
 
 		for (idx = 0; idx < nitems; ++idx)
 		{
-			LFCI_ARG_VALUE(fcinfo,0) = array_iter_next(&iter,
-													   &LFCI_ARGISNULL(fcinfo,0),
-													   idx,
-													   st->elemtyplen,
-													   st->elemtypbyval,
-													   st->elemtypalign);
+			LFCI_ARG_VALUE(fcinfo,0) = PLLUA_ARRAY_ITER_NEXT(&iter,
+															 &LFCI_ARGISNULL(fcinfo,0),
+															 idx,
+															 st->elemtyplen,
+															 st->elemtypbyval,
+															 st->elemtypalign);
 
 			if (elempath == COERCION_PATH_RELABELTYPE)
 			{

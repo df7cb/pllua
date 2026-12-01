@@ -11,6 +11,7 @@
 #include "catalog/pg_proc.h"
 #include "nodes/pg_list.h"
 #include "storage/ipc.h"
+#include "utils/hsearch.h"
 #include "utils/inval.h"
 #include "utils/syscache.h"
 

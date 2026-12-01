@@ -13,6 +13,13 @@ PG_MODULE_MAGIC;
 #define PG_GETARG_HSTORE_P(h_) PG_GETARG_HS(h_)
 #endif
 
+/* PG19 renamed AssertVariableIsOfType() to StaticAssertVariableIsOfType() */
+#if PG_VERSION_NUM >= 190000
+#define EXTVARTYPE(n_) StaticAssertVariableIsOfTypeMacro(&n_, EXTFUNCT(n_))
+#else
+#define EXTVARTYPE(n_) AssertVariableIsOfTypeMacro(&n_, EXTFUNCT(n_))
+#endif
+
 extern void _PG_init(void);
 
 /* Linkage to functions in hstore module */
@@ -49,9 +56,9 @@ _PG_init(void)
 #define EXTFUNCT(xp_) xp_##_t
 #define EXTFUNCP(xp_) xp_##_p
 #define EXTFUNC(lib_, n_)									\
-	AssertVariableIsOfType(&n_, EXTFUNCT(n_));				\
-	EXTFUNCP(n_) = (EXTFUNCT(n_))							\
-		load_external_function(lib_, EXTFUNCS(n_), true, NULL);
+	(EXTVARTYPE(n_),										\
+	 EXTFUNCP(n_) = (EXTFUNCT(n_))							\
+		load_external_function(lib_, EXTFUNCS(n_), true, NULL));
 
 	EXTFUNC("$libdir/hstore", hstoreUpgrade);
 	EXTFUNC("$libdir/hstore", hstoreUniquePairs);
